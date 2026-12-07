@@ -77,8 +77,21 @@ export function tableModule(source: string, path: string): ModuleText {
   const parsed = path.endsWith(".tsv") ? parseTsvFile(source) : parseCsvFile(source);
   if (!parsed.ok) return { code: "export default undefined;\n", types: FAILED_TYPES, problems: parsed.problems };
   const row = parsed.columns.length === 0 ? "never" : `{ ${parsed.columns.map((name) => `readonly ${propertyName(name)}: string`).join("; ")} }`;
+  // A table of many rows repeats every column name in each row's object literal. One header
+  // array plus one array of values per row, mapped to objects when the module runs, is smaller
+  // then (PLAN.md, "Large CSV files in a bundle"); the literal form stays when it is smaller.
+  const literal = `const data = ${toJs(parsed.rows)};\nexport default data;\n`;
+  let code = literal;
+  if (parsed.rows.length > 0) {
+    const values = parsed.rows.map((r) => parsed.columns.map((name) => r[name]!));
+    const compact =
+      `const columns = ${toJs(parsed.columns)};\n` +
+      `const data = ${toJs(values)}.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]])));\n` +
+      `export default data;\n`;
+    if (compact.length < literal.length) code = compact;
+  }
   return {
-    code: `const data = ${toJs(parsed.rows)};\nexport default data;\n`,
+    code,
     types: `declare const data: readonly ${row}[];\nexport default data;\n`,
     problems: [],
   };

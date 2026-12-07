@@ -127,3 +127,35 @@ test("a .csv or .md file that does not parse has quiet types and its problems", 
   assert.match(md.types, /^export declare const frontmatter: any;$/m);
   assert.match(md.types, /^declare const data: \{ readonly md: string; readonly frontmatter: any \};\nexport default data;$/m);
 });
+
+test("a .csv module of many rows is the compact form, evaluating to the same rows", async () => {
+  const header = "name,zip,email\n";
+  const rows = Array.from({ length: 50 }, (_, i) => `person-${i},1000${i % 10},person-${i}@example.com`);
+  const source = header + rows.join("\n") + "\n";
+  const { code, types, problems } = dataModule("csv", source, "/app/many.csv");
+  assert.deepEqual(problems, []);
+  assert.match(code, /Object\.fromEntries/);
+  assert.match(code, /^const columns = \["name", "zip", "email"\];/);
+  const mod = await evaluate(code);
+  assert.equal(mod.default.length, 50);
+  assert.deepEqual(mod.default[0], { name: "person-0", zip: "10000", email: "person-0@example.com" });
+  assert.deepEqual(mod.default[49], { name: "person-49", zip: "10009", email: "person-49@example.com" });
+  assert.equal(types, 'declare const data: readonly { readonly name: string; readonly zip: string; readonly email: string }[];\nexport default data;\n');
+  // The compact form is shorter than the literal one for this table.
+  const literalSize = JSON.stringify(mod.default).length;
+  assert.ok(code.length < literalSize, `${code.length} < ${literalSize}`);
+});
+
+test("a .csv module of few rows stays the literal form", async () => {
+  const { code } = dataModule("csv", "name,zip\nAda,02134\nBob,10001\n", "/app/few.csv");
+  assert.doesNotMatch(code, /Object\.fromEntries/);
+  assert.match(code, /^const data = \[\{/);
+});
+
+test("a .tsv module of many rows is the compact form too", async () => {
+  const rows = Array.from({ length: 50 }, (_, i) => `player-${i}\t${i}`);
+  const { code } = dataModule("tsv", "player\tscore\n" + rows.join("\n") + "\n", "/app/scores.tsv");
+  assert.match(code, /Object\.fromEntries/);
+  const mod = await evaluate(code);
+  assert.deepEqual(mod.default[3], { player: "player-3", score: "3" });
+});
